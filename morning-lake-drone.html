@@ -32,8 +32,23 @@
       overscroll-behavior: none;
       touch-action: none;
     }
-    #app {
+    #viewport-root {
       position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      touch-action: none;
+    }
+    body.force-landscape #viewport-root {
+      width: 100vh;
+      height: 100vw;
+      transform: rotate(90deg) translateY(-100%);
+      transform-origin: top left;
+    }
+    #app {
+      position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
@@ -51,7 +66,7 @@
     }
 
     #hud {
-      position: fixed;
+      position: absolute;
       inset: 0;
       pointer-events: none;
       transition: opacity 0.25s ease;
@@ -74,7 +89,7 @@
 
     /* Unified Responsive Top Header (zero overlap, zero clipping) */
     #hud-header {
-      position: fixed;
+      position: absolute;
       top: max(12px, env(safe-area-inset-top));
       left: max(12px, env(safe-area-inset-left));
       right: max(12px, env(safe-area-inset-right));
@@ -252,7 +267,7 @@
 
     /* Act 0: Floating Translucent New Year's Eve CTA Banner */
     #nye-cta {
-      position: fixed;
+      position: absolute;
       left: 50%;
       bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
       transform: translateX(-50%);
@@ -315,7 +330,7 @@
 
     /* Act 1: Live Countdown Overlay */
     #nye-countdown {
-      position: fixed;
+      position: absolute;
       left: 50%;
       top: 28%;
       transform: translate(-50%, -50%) scale(0.92);
@@ -350,7 +365,7 @@
 
     /* Act 3: 2027 Happy New Year Blessing Card */
     #nye-greeting {
-      position: fixed;
+      position: absolute;
       left: 50%;
       top: 26%;
       transform: translate(-50%, -50%) translateY(10px);
@@ -386,7 +401,7 @@
 
     /* Mobile Touch Controls (Left Virtual Thumbstick + Right Altitude Pads) */
     #touch-controls {
-      position: fixed;
+      position: absolute;
       inset: 0;
       pointer-events: none;
       z-index: 7;
@@ -398,7 +413,7 @@
     }
 
     #joystick-zone {
-      position: fixed;
+      position: absolute;
       left: max(16px, env(safe-area-inset-left));
       bottom: max(16px, env(safe-area-inset-bottom));
       width: 114px;
@@ -444,7 +459,7 @@
     }
 
     #alt-controls {
-      position: fixed;
+      position: absolute;
       right: max(16px, env(safe-area-inset-right));
       bottom: max(16px, env(safe-area-inset-bottom));
       display: flex;
@@ -674,9 +689,35 @@
         height: 40px;
       }
     }
+
+    /* Virtual CSS Landscape Cockpit (works inside LINE WebView & iOS with Rotation Lock ON!) */
+    body.force-landscape #nye-cta {
+      bottom: 18px;
+      padding: 9px 16px 10px;
+      gap: 6px;
+    }
+    body.force-landscape #nye-cta-btn {
+      font-size: 13px;
+      padding: 8px 18px;
+    }
+    body.force-landscape #nye-cta-hint { display: none; }
+    body.force-landscape #nye-countdown { top: 50%; }
+    body.force-landscape #nye-countdown-num { font-size: clamp(44px, 10vw, 80px); }
+    body.force-landscape #nye-greeting { top: 50%; padding: 12px 20px; }
+    body.force-landscape #nye-greeting h1 { font-size: 28px; }
+    body.force-landscape #nye-greeting p { font-size: 13px; margin-top: 4px; }
+    body.force-landscape #joystick-zone { width: 102px; height: 102px; left: 20px; bottom: 16px; }
+    body.force-landscape #joystick-knob { width: 40px; height: 40px; }
+    body.force-landscape #alt-controls { right: 20px; bottom: 16px; }
+    #btn-landscape { display: none; }
+    body.is-touch #btn-landscape { display: inline-flex; align-items: center; }
+    @media (max-width: 900px), (pointer: coarse) {
+      #btn-landscape { display: inline-flex; align-items: center; }
+    }
   </style>
 </head>
 <body>
+  <div id="viewport-root">
   <div id="app"></div>
 
   <div id="hud">
@@ -704,6 +745,7 @@
 
       <div id="hud-actions">
         <button type="button" class="hud-btn" id="btn-audio" aria-label="切換配樂"><span class="lbl-full">🔊 配樂</span><span class="lbl-short">🔊</span></button>
+        <button type="button" class="hud-btn" id="btn-landscape" aria-label="切換橫屏"><span class="lbl-full">📱 橫屏</span><span class="lbl-short">橫屏</span></button>
         <button type="button" class="hud-btn" id="btn-weather" aria-label="切換氣候"><span class="lbl-full">☀ 晴朗</span><span class="lbl-short">☀</span></button>
         <button type="button" class="hud-btn" id="btn-replay"><span class="lbl-full">重播跨年</span><span class="lbl-short">重播</span></button>
         <button type="button" class="hud-btn" id="btn-autopilot"><span class="lbl-full">自動巡航</span><span class="lbl-short">巡航</span></button>
@@ -762,6 +804,8 @@
       <button type="button" class="alt-btn" id="btn-alt-down" aria-label="下降"><span class="ico">▼</span><span class="sub">下降</span></button>
     </div>
   </div>
+
+  </div><!-- /#viewport-root -->
 
   <div id="loading-overlay">
     <div id="loading-dot"></div>
@@ -960,24 +1004,44 @@
       requestAnimationFrame(animate);
     }, false);
 
+    let forceLandscape = false;
+    function getViewportSize() {
+      if (forceLandscape && window.innerWidth < window.innerHeight) {
+        return { w: window.innerHeight, h: window.innerWidth };
+      }
+      return { w: window.innerWidth, h: window.innerHeight };
+    }
+    function mapPointerDelta(dsx, dsy) {
+      if (forceLandscape && window.innerWidth < window.innerHeight) {
+        return { dx: dsy, dy: -dsx };
+      }
+      return { dx: dsx, dy: dsy };
+    }
+    function computeTargetFov(w, h) {
+      const aspect = w / Math.max(1, h);
+      return aspect < 1.0 ? clamp(56 + (1.0 - aspect) * 44, 58, 80) : 56;
+    }
+
+    const initVP = getViewportSize();
     let DPR = Math.min(window.devicePixelRatio || 1, PERF.maxDPR);
     renderer.setPixelRatio(DPR);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(initVP.w, initVP.h, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
+    renderer.toneMappingExposure = isMobile ? 1.16 : 0.98;
     renderer.shadowMap.enabled = !isMobile;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const FOG_NIGHT = new THREE.Color(0x0d172b);
+    const FOG_NIGHT = new THREE.Color(0x1a2844);
     const FOG_TWILIGHT = new THREE.Color(0x5b4661);
     const FOG_DAWN = new THREE.Color(0xc7ad9d);
-    scene.fog = new THREE.FogExp2(FOG_NIGHT.getHex(), 0.0026);
+    scene.fog = new THREE.FogExp2(FOG_NIGHT.getHex(), 0.0022);
 
-    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.2, 5600);
-    const reflectCamera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.2, 5600);
+    const initFov = computeTargetFov(initVP.w, initVP.h);
+    const camera = new THREE.PerspectiveCamera(initFov, initVP.w / initVP.h, 0.2, 5600);
+    const reflectCamera = new THREE.PerspectiveCamera(initFov, initVP.w / initVP.h, 0.2, 5600);
 
     // Effect 5: Low-angle sunrise direction (transitions from ~ -4° below saddle up to +7.6°)
     const SUN_AZIMUTH_X = 0.055;
@@ -986,17 +1050,18 @@
     const SUN_DIR_NIGHT_ELEV = -0.070; // ~ -4.0°
     const SUN_DIR_DAWN_ELEV = Math.asin(0.132); // ~ +7.6°
     const SUN_DIR = new THREE.Vector3(0.055, Math.sin(SUN_DIR_NIGHT_ELEV), -0.990).normalize();
-    const MOON_DIR = new THREE.Vector3(-0.24, 0.29, -0.92).normalize();
-    const SUN_COLOR_NIGHT = new THREE.Color(0x6f8ec8);
+    const MOON_DIR = new THREE.Vector3(-0.34, 0.35, -0.87).normalize();
+    const SUN_COLOR_NIGHT = new THREE.Color(0x9ab8ee);
     const SUN_COLOR_TWILIGHT = new THREE.Color(0xd98aa0);
     const SUN_COLOR_DAWN = new THREE.Color(0xffb060);
-    const HEMI_SKY_NIGHT = new THREE.Color(0x1a2848);
+    const HEMI_SKY_NIGHT = new THREE.Color(0x4a6ea8);
     const HEMI_SKY_TWILIGHT = new THREE.Color(0x5d4c72);
     const HEMI_SKY_DAWN = new THREE.Color(0x9fb8d8);
-    const HEMI_GND_NIGHT = new THREE.Color(0x0b111c);
+    const HEMI_GND_NIGHT = new THREE.Color(0x1f2e45);
     const HEMI_GND_TWILIGHT = new THREE.Color(0x261d24);
     const HEMI_GND_DAWN = new THREE.Color(0x4b3b2e);
-    const MOON_RIM_COLOR = new THREE.Color(0x6fa0df);
+    const MOON_RIM_COLOR = new THREE.Color(0x8bb6f2);
+    let fwFlash = 0.0;
 
     const sharedDawnUniform = { value: 0.0 };
     const sharedTimeUniform = { value: 0.0 };
@@ -1049,8 +1114,9 @@
 
     // Real-time planar reflection render target (Effect 2)
     function makeReflectionRT() {
-      const rw = Math.max(128, Math.floor(window.innerWidth * DPR * PERF.reflScale));
-      const rh = Math.max(128, Math.floor(window.innerHeight * DPR * PERF.reflScale));
+      const vp = getViewportSize();
+      const rw = Math.max(128, Math.floor(vp.w * DPR * PERF.reflScale));
+      const rh = Math.max(128, Math.floor(vp.h * DPR * PERF.reflScale));
       return new THREE.WebGLRenderTarget(rw, rh, {
         type: fboType,
         minFilter: THREE.LinearFilter,
@@ -1147,11 +1213,11 @@
         float tMid = smoothstep(0.0, 0.52, d);
         float tDawn = smoothstep(0.40, 1.0, d);
 
-        // Midnight indigo -> Rose-violet twilight -> Golden sunrise
-        vec3 nightZenith   = vec3(0.008, 0.016, 0.050);
-        vec3 nightMid      = vec3(0.018, 0.032, 0.090);
-        vec3 nightLower    = vec3(0.036, 0.056, 0.128);
-        vec3 nightHorizon  = vec3(0.060, 0.088, 0.168);
+        // Luminous moonlit indigo midnight -> Rose-violet twilight -> Golden sunrise
+        vec3 nightZenith   = vec3(0.024, 0.048, 0.120);
+        vec3 nightMid      = vec3(0.052, 0.088, 0.195);
+        vec3 nightLower    = vec3(0.095, 0.140, 0.265);
+        vec3 nightHorizon  = vec3(0.145, 0.195, 0.320);
 
         vec3 twiZenith     = vec3(0.022, 0.036, 0.105);
         vec3 twiMid        = vec3(0.145, 0.110, 0.235);
@@ -1191,8 +1257,8 @@
         if (moonVis > 0.002) {
           float muMoon = max(dot(dir, uMoonDir), 0.0);
           float moonDisc = smoothstep(0.99905, 0.99945, muMoon);
-          float moonHalo = pow(muMoon, 38.0) * 0.24 + pow(muMoon, 8.0) * 0.09;
-          sky += (vec3(1.55, 1.72, 2.05) * moonDisc + vec3(0.32, 0.46, 0.72) * moonHalo) * moonVis;
+          float moonHalo = pow(muMoon, 38.0) * 0.36 + pow(muMoon, 8.0) * 0.16;
+          sky += (vec3(1.55, 1.72, 2.05) * moonDisc + vec3(0.38, 0.54, 0.82) * moonHalo) * moonVis;
         }
 
         // Soft twilight/dawn horizon glow & Mie forward scattering around rising sun (controlled glare & overcast dim)
@@ -2689,18 +2755,18 @@
         float ndlSun = max(dot(N, uSunDir), 0.0);
         float ndlMoon = max(dot(N, uMoonDir), 0.0);
         vec3 sunBounce = vec3(1.05, 0.62, 0.32) * ndlSun * 0.52 * smoothstep(0.22, 0.85, d) * sunDim;
-        vec3 moonBounce = vec3(0.20, 0.28, 0.46) * ndlMoon * 0.28 * (1.0 - smoothstep(0.25, 0.70, d));
+        vec3 moonBounce = vec3(0.28, 0.38, 0.58) * ndlMoon * 0.48 * (1.0 - smoothstep(0.25, 0.70, d));
 
-        vec3 ambLow = mix(vec3(0.015, 0.022, 0.048), vec3(0.08, 0.11, 0.16), d);
-        vec3 ambHigh = mix(vec3(0.036, 0.056, 0.110), vec3(0.18, 0.24, 0.34), d);
+        vec3 ambLow = mix(vec3(0.045, 0.068, 0.125), vec3(0.08, 0.11, 0.16), d);
+        vec3 ambHigh = mix(vec3(0.110, 0.155, 0.245), vec3(0.18, 0.24, 0.34), d);
         vec3 skyAmb = mix(ambLow, ambHigh, N.y * 0.5 + 0.5);
 
-        vec3 lit = terrainAlbedo * (skyAmb * mix(1.4, 2.2, d) + sunBounce + moonBounce);
+        vec3 lit = terrainAlbedo * (skyAmb * mix(1.65, 2.2, d) + sunBounce + moonBounce);
 
         // Directional Aerial Perspective modulated by weather fog & cloud cover
         float sunAlign = max(dot(normalize(vec3(viewDir.x, 0.0, viewDir.z) + vec3(0.0, 0.0, -0.0001)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
-        vec3 warmMist = mix(mix(vec3(0.06, 0.09, 0.17), vec3(0.56, 0.30, 0.27), tMid), vec3(0.68, 0.39, 0.20), tDawn);
-        vec3 coolMist = mix(mix(vec3(0.026, 0.042, 0.092), vec3(0.18, 0.17, 0.29), tMid), vec3(0.28, 0.37, 0.50), tDawn);
+        vec3 warmMist = mix(mix(vec3(0.115, 0.165, 0.280), vec3(0.56, 0.30, 0.27), tMid), vec3(0.68, 0.39, 0.20), tDawn);
+        vec3 coolMist = mix(mix(vec3(0.065, 0.105, 0.195), vec3(0.18, 0.17, 0.29), tMid), vec3(0.28, 0.37, 0.50), tDawn);
         warmMist = mix(warmMist, coolMist * 1.35, smoothstep(0.50, 0.95, uCloudCover) * 0.72);
         vec3 fogCol = mix(coolMist, warmMist, pow(sunAlign, 1.75));
         fogCol += vec3(0.85, 0.48, 0.22) * pow(max(dot(viewDir, uSunDir), 0.0), 8.0) * 0.16 * smoothstep(0.25, 0.85, d) * sunDim;
@@ -3230,52 +3296,52 @@
         cues.push({ t, x, y, z, paletteKey, colorA: pal[0], colorB: pal[1], style, speed, radiusScale });
       };
 
-      // Act I (0-30s): Opening Chrysanthemums, Love Hearts & 5-Pointed Stars
-      addCue(0.0,  -20, 26, -84,  'crimsonGold',   'chrysanthemum', 14.5, 1.10);
-      addCue(0.55,  22, 28, -88,  'sapphireCyan',  'chrysanthemum', 15.0, 1.10);
-      addCue(1.2,    0, 32, -92,  'heartRuby',     'heart',         15.5, 1.25);
-      addCue(4.6,  -18, 30, -86,  'sunsetOrange',  'star',          15.2, 1.18);
-      addCue(7.8,   18, 29, -86,  'emeraldGold',   'ring',          14.8, 1.12);
-      addCue(10.8,   0, 34, -94,  'rainbow',       'chrysanthemum', 16.2, 1.22);
-      addCue(14.0, -26, 26, -82,  'violetPink',    'flower',        14.6, 1.16);
-      addCue(14.6,  26, 27, -84,  'heartRuby',     'heart',         14.8, 1.16);
-      addCue(18.0,   0, 33, -92,  'sapphireCyan',  'saturn',        15.8, 1.20);
-      addCue(21.4, -20, 29, -88,  'crimsonGold',   'star',          15.0, 1.15);
-      addCue(24.6,  20, 30, -88,  'emeraldGold',   'flower',        15.2, 1.15);
-      addCue(27.8,   0, 33, -94,  'rainbow',       'ring',          16.0, 1.24);
+      // Act I (0-30s): Opening Chrysanthemums, Love Hearts & 5-Pointed Stars (framed cleanly between HUD & horizon!)
+      addCue(0.0,  -18, 21, -102, 'crimsonGold',   'chrysanthemum', 13.8, 1.06);
+      addCue(0.55,  18, 22, -106, 'sapphireCyan',  'chrysanthemum', 14.2, 1.06);
+      addCue(1.2,    0, 24, -110, 'heartRuby',     'heart',         14.4, 1.18);
+      addCue(4.6,  -15, 22, -104, 'sunsetOrange',  'star',          14.0, 1.14);
+      addCue(7.8,   15, 22, -104, 'emeraldGold',   'ring',          13.8, 1.08);
+      addCue(10.8,   0, 25, -112, 'rainbow',       'chrysanthemum', 15.0, 1.16);
+      addCue(14.0, -22, 20, -100, 'violetPink',    'flower',        13.6, 1.12);
+      addCue(14.6,  22, 21, -102, 'heartRuby',     'heart',         13.8, 1.12);
+      addCue(18.0,   0, 24, -110, 'sapphireCyan',  'saturn',        14.6, 1.16);
+      addCue(21.4, -17, 22, -104, 'crimsonGold',   'star',          13.9, 1.12);
+      addCue(24.6,  17, 22, -104, 'emeraldGold',   'flower',        14.0, 1.12);
+      addCue(27.8,   0, 25, -112, 'rainbow',       'ring',          14.8, 1.18);
 
       // Act II (30-65s): Saturn Rings, 5-Petal Flowers, Rainbow Bursts & Sweeping Fan Salutes
-      addCue(30.8, -16, 31, -90,  'violetPink',    'saturn',        15.8, 1.22);
-      addCue(33.8,  16, 31, -90,  'sunsetOrange',  'flower',        15.6, 1.20);
+      addCue(30.8, -14, 23, -108, 'violetPink',    'saturn',        14.6, 1.16);
+      addCue(33.8,  14, 23, -108, 'sunsetOrange',  'flower',        14.4, 1.15);
       // Fan salute #1 (left -> right across the lake)
       const fanPals1 = ['crimsonGold', 'sunsetOrange', 'emeraldGold', 'sapphireCyan', 'violetPink'];
       const fanShapes1 = ['ring', 'star', 'flower', 'heart', 'ring'];
       for (let i = 0; i < 5; i++) {
-        addCue(36.8 + i * 0.65, -34 + i * 17, 23 + Math.sin(i * 0.8) * 6, -84 - (i % 2) * 8, fanPals1[i], fanShapes1[i], 14.0, 1.06);
+        addCue(36.8 + i * 0.65, -28 + i * 14, 19 + Math.sin(i * 0.8) * 4, -100 - (i % 2) * 8, fanPals1[i], fanShapes1[i], 13.2, 1.04);
       }
-      addCue(42.2,   0, 35, -96,  'rainbow',       'heart',         16.5, 1.28);
-      addCue(45.6, -24, 29, -88,  'sapphireCyan',  'star',          15.4, 1.16);
-      addCue(46.2,  24, 29, -88,  'heartRuby',     'heart',         15.4, 1.16);
-      addCue(49.6,   0, 33, -92,  'emeraldGold',   'saturn',        16.0, 1.24);
-      addCue(53.0, -28, 27, -86,  'sunsetOrange',  'chrysanthemum', 15.2, 1.14);
-      addCue(53.6,  28, 28, -86,  'violetPink',    'flower',        15.2, 1.14);
+      addCue(42.2,   0, 26, -114, 'rainbow',       'heart',         15.2, 1.20);
+      addCue(45.6, -20, 22, -106, 'sapphireCyan',  'star',          14.2, 1.12);
+      addCue(46.2,  20, 22, -106, 'heartRuby',     'heart',         14.2, 1.12);
+      addCue(49.6,   0, 24, -110, 'emeraldGold',   'saturn',        14.8, 1.18);
+      addCue(53.0, -24, 21, -102, 'sunsetOrange',  'chrysanthemum', 14.0, 1.10);
+      addCue(53.6,  24, 22, -102, 'violetPink',    'flower',        14.0, 1.10);
       // Fan salute #2 (right -> left)
       const fanPals2 = ['heartRuby', 'rainbow', 'sapphireCyan', 'emeraldGold', 'crimsonGold'];
       for (let i = 0; i < 5; i++) {
-        addCue(56.6 + i * 0.62, 34 - i * 17, 24 + Math.cos(i * 0.7) * 5, -86 - (i % 2) * 8, fanPals2[i], i % 2 === 0 ? 'star' : 'ring', 14.4, 1.08);
+        addCue(56.6 + i * 0.62, 28 - i * 14, 20 + Math.cos(i * 0.7) * 4, -102 - (i % 2) * 8, fanPals2[i], i % 2 === 0 ? 'star' : 'ring', 13.5, 1.06);
       }
-      addCue(62.2,   0, 36, -98,  'rainbow',       'flower',        16.8, 1.28);
+      addCue(62.2,   0, 26, -116, 'rainbow',       'flower',        15.4, 1.22);
 
       // Act III (65-100s): Cascading Willows + Giant Hearts/Stars into Pre-Dawn Violet
       const midShapes = ['willow', 'heart', 'willow', 'saturn', 'willow', 'star', 'willow', 'flower'];
       const midPals = ['sunsetOrange', 'heartRuby', 'emeraldGold', 'sapphireCyan', 'crimsonGold', 'rainbow', 'violetPink', 'sunsetOrange'];
       const midSpots = [
-        [-22, 32, -90], [20, 33, -92], [0, 35, -96], [-30, 29, -88],
-        [28, 30, -88], [8, 34, -94], [-12, 33, -92], [22, 29, -86]
+        [-19, 23, -108], [18, 24, -110], [0, 26, -114], [-25, 21, -104],
+        [24, 22, -104], [7, 25, -112], [-10, 24, -110], [19, 22, -102]
       ];
       for (let i = 0; i < 15; i++) {
         const sp = midSpots[i % midSpots.length];
-        addCue(65.8 + i * 2.25, sp[0], sp[1], sp[2], midPals[i % midPals.length], midShapes[i % midShapes.length], 15.2 + (i % 3) * 0.8, 1.20);
+        addCue(65.8 + i * 2.25, sp[0], sp[1], sp[2], midPals[i % midPals.length], midShapes[i % midShapes.length], 14.0 + (i % 3) * 0.6, 1.15);
       }
 
       // Act IV (100-125s): Multi-Color Grand Finale across the entire horizon!
@@ -3283,22 +3349,22 @@
       const finShapes = ['chrysanthemum', 'heart', 'star', 'saturn', 'flower', 'ring', 'willow'];
       for (let i = 0; i < 17; i++) {
         const t = 100.2 + i * 1.0;
-        const x = -38 + ((i * 29) % 76);
-        const y = 23 + (i % 4) * 4.2;
-        const z = -80 - (i % 4) * 8;
-        addCue(t, x, y, z, finPals[i % finPals.length], finShapes[i % finShapes.length], 15.6 + (i % 3) * 1.1, 1.18);
+        const x = -32 + ((i * 23) % 64);
+        const y = 19 + (i % 4) * 2.8;
+        const z = -98 - (i % 4) * 8;
+        addCue(t, x, y, z, finPals[i % finPals.length], finShapes[i % finShapes.length], 14.2 + (i % 3) * 0.8, 1.12);
       }
       // Symmetrical horizon sweeps at 117..119s
-      addCue(117.4, -34, 29, -92, 'sapphireCyan', 'star',   15.8, 1.20);
-      addCue(117.7,  34, 29, -92, 'sapphireCyan', 'star',   15.8, 1.20);
-      addCue(118.8, -20, 33, -96, 'heartRuby',    'heart',  16.4, 1.24);
-      addCue(119.1,  20, 33, -96, 'heartRuby',    'heart',  16.4, 1.24);
+      addCue(117.4, -28, 22, -110, 'sapphireCyan', 'star',   14.4, 1.14);
+      addCue(117.7,  28, 22, -110, 'sapphireCyan', 'star',   14.4, 1.14);
+      addCue(118.8, -16, 24, -114, 'heartRuby',    'heart',  14.8, 1.18);
+      addCue(119.1,  16, 24, -114, 'heartRuby',    'heart',  14.8, 1.18);
       // Crowning 5-shell finale volley (120.2..121.8s)
-      addCue(120.2, -38, 28, -96,  'sunsetOrange', 'willow',        16.2, 1.24);
-      addCue(120.5,  38, 28, -96,  'sunsetOrange', 'willow',        16.2, 1.24);
-      addCue(120.9, -16, 35, -100, 'violetPink',   'saturn',        17.0, 1.28);
-      addCue(121.2,  16, 35, -100, 'emeraldGold',  'flower',        17.0, 1.28);
-      addCue(121.8,   0, 37, -104, 'rainbow',      'chrysanthemum', 18.8, 1.42);
+      addCue(120.2, -32, 21, -114, 'sunsetOrange', 'willow',        14.6, 1.18);
+      addCue(120.5,  32, 21, -114, 'sunsetOrange', 'willow',        14.6, 1.18);
+      addCue(120.9, -13, 25, -118, 'violetPink',   'saturn',        15.2, 1.22);
+      addCue(121.2,  13, 25, -118, 'emeraldGold',  'flower',        15.2, 1.22);
+      addCue(121.8,   0, 27, -124, 'rainbow',      'chrysanthemum', 16.2, 1.32);
 
       cues.sort((a, b) => a.t - b.t);
       return cues;
@@ -3603,6 +3669,7 @@
         if (!b.exploded) {
           b.exploded = true;
           b.alphas[0] = 0.0;
+          fwFlash = Math.min(0.45, fwFlash + 0.22);
           playFireworkBurstAudio(b.radiusScale || 1.0);
           for (let i = 1; i < FW_TOTAL_VERTS; i++) {
             const i3 = i * 3;
@@ -4248,8 +4315,8 @@
         // Soft highlight compression so reflected sky never double-stacks into pure whiteout
         reflColor = reflColor / (vec3(1.0) + reflColor * 0.38);
 
-        vec3 deepWaterCol = mix(vec3(0.006, 0.015, 0.034), vec3(0.024, 0.058, 0.072), d);
-        vec3 shallowTint  = mix(vec3(0.014, 0.026, 0.048), vec3(0.068, 0.098, 0.095), d);
+        vec3 deepWaterCol = mix(vec3(0.022, 0.046, 0.088), vec3(0.024, 0.058, 0.072), d);
+        vec3 shallowTint  = mix(vec3(0.045, 0.075, 0.120), vec3(0.068, 0.098, 0.095), d);
         vec3 bodyColor = mix(deepWaterCol, shallowTint, clamp(NdotV * 0.85, 0.0, 1.0));
 
         vec3 waterCol = mix(bodyColor, reflColor, fresnel);
@@ -4280,8 +4347,8 @@
         // 6. Effect 4: Directional Aerial Perspective Horizon Blend (matches mountains & weather)
         vec3 viewDirOut = -V;
         float sunAzimuth = max(dot(normalize(vec3(viewDirOut.x, 0.0, viewDirOut.z) + vec3(0.0, 0.0, -0.0001)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
-        vec3 warmMist = mix(mix(vec3(0.06, 0.09, 0.17), vec3(0.56, 0.30, 0.27), tMid), vec3(0.68, 0.39, 0.20), tDawn);
-        vec3 coolMist = mix(mix(vec3(0.026, 0.042, 0.092), vec3(0.18, 0.17, 0.29), tMid), vec3(0.28, 0.37, 0.50), tDawn);
+        vec3 warmMist = mix(mix(vec3(0.115, 0.165, 0.280), vec3(0.56, 0.30, 0.27), tMid), vec3(0.68, 0.39, 0.20), tDawn);
+        vec3 coolMist = mix(mix(vec3(0.065, 0.105, 0.195), vec3(0.18, 0.17, 0.29), tMid), vec3(0.28, 0.37, 0.50), tDawn);
         warmMist = mix(warmMist, coolMist * 1.35, smoothstep(0.50, 0.95, uCloudCover) * 0.72);
         vec3 fogCol = mix(coolMist, warmMist, pow(sunAzimuth, 1.75));
         fogCol += vec3(0.85, 0.48, 0.22) * pow(max(dot(viewDirOut, uSunDir), 0.0), 8.0) * 0.16 * smoothstep(0.25, 0.85, d) * (1.0 - smoothstep(0.45, 0.92, uCloudCover) * 0.55);
@@ -4370,6 +4437,7 @@
     const elCountdownClock = document.getElementById('nye-countdown-clock');
     const elGreeting = document.getElementById('nye-greeting');
     const btnAudio = document.getElementById('btn-audio');
+    const btnLandscape = document.getElementById('btn-landscape');
     const btnWeather = document.getElementById('btn-weather');
     const btnReplay = document.getElementById('btn-replay');
     const btnAutopilot = document.getElementById('btn-autopilot');
@@ -4500,8 +4568,27 @@
       });
     };
 
+    function toggleLandscape() {
+      forceLandscape = !forceLandscape;
+      document.body.classList.toggle('force-landscape', forceLandscape);
+      if (btnLandscape) {
+        btnLandscape.classList.toggle('active', forceLandscape);
+        const fullSpan = btnLandscape.querySelector('.lbl-full');
+        const shortSpan = btnLandscape.querySelector('.lbl-short');
+        if (fullSpan) fullSpan.textContent = forceLandscape ? '📱 豎屏' : '📱 橫屏';
+        if (shortSpan) shortSpan.textContent = forceLandscape ? '豎屏' : '橫屏';
+      }
+      if (forceLandscape && screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      } else if (!forceLandscape && screen.orientation && screen.orientation.unlock) {
+        try { screen.orientation.unlock(); } catch (_) {}
+      }
+      onResize();
+    }
+
     bindTap(elCtaBtn, () => startNewYearTakeoff({ withAutoSkim: true }));
     bindTap(btnAudio, toggleHealingAudio);
+    if (btnLandscape) bindTap(btnLandscape, toggleLandscape);
     if (btnWeather) bindTap(btnWeather, cycleWeather);
     bindTap(btnReplay, replayNewYear);
     bindTap(btnAutopilot, toggleAutopilot);
@@ -4568,11 +4655,12 @@
       stickPointerId = e.pointerId;
       joystickZone.classList.add('active');
       const rect = joystickZone.getBoundingClientRect();
-      stickMaxR = Math.max(20, (rect.width - joystickKnob.offsetWidth) * 0.5);
+      stickMaxR = Math.max(24, (joystickZone.offsetWidth - joystickKnob.offsetWidth) * 0.5);
       stickOriginX = rect.left + rect.width * 0.5;
       stickOriginY = rect.top + rect.height * 0.5;
       joystickZone.setPointerCapture(e.pointerId);
-      applyStickDelta(e.clientX - stickOriginX, e.clientY - stickOriginY);
+      const md = mapPointerDelta(e.clientX - stickOriginX, e.clientY - stickOriginY);
+      applyStickDelta(md.dx, md.dy);
       if (nyePhase === 'idle') {
         startNewYearTakeoff({ withAutoSkim: false });
       }
@@ -4583,7 +4671,8 @@
       if (e.pointerId !== stickPointerId) return;
       e.stopPropagation();
       e.preventDefault();
-      const dist = applyStickDelta(e.clientX - stickOriginX, e.clientY - stickOriginY);
+      const md = mapPointerDelta(e.clientX - stickOriginX, e.clientY - stickOriginY);
+      const dist = applyStickDelta(md.dx, md.dy);
       if (dist > 4) {
         if (nyePhase === 'idle') startNewYearTakeoff({ withAutoSkim: false });
         autoSkim = false;
@@ -4634,29 +4723,60 @@
     bindHoldButton(btnAltUp, (v) => { touchAltUp = v; });
     bindHoldButton(btnAltDown, (v) => { touchAltDown = v; });
 
-    // Single-finger drag on canvas smoothly orbits camera yaw & pitch (isolated pointerId)
+    // Single-finger drag orbits camera; two-finger pinch smoothly zooms distance
+    const activeCanvasPointers = new Map();
+    let prevPinchDist = null;
     let cameraPointerId = null;
     let prevPointerX = 0;
     let prevPointerY = 0;
+
+    function getPinchDistance() {
+      const pts = Array.from(activeCanvasPointers.values());
+      if (pts.length < 2) return null;
+      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+
     renderer.domElement.addEventListener('pointerdown', (e) => {
-      if (cameraPointerId !== null) return;
-      cameraPointerId = e.pointerId;
-      prevPointerX = e.clientX;
-      prevPointerY = e.clientY;
-      renderer.domElement.setPointerCapture(e.pointerId);
+      activeCanvasPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { renderer.domElement.setPointerCapture(e.pointerId); } catch (_) {}
+      if (activeCanvasPointers.size === 1) {
+        cameraPointerId = e.pointerId;
+        prevPointerX = e.clientX;
+        prevPointerY = e.clientY;
+        prevPinchDist = null;
+      } else if (activeCanvasPointers.size >= 2) {
+        cameraPointerId = null;
+        prevPinchDist = getPinchDistance();
+      }
     });
     renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!activeCanvasPointers.has(e.pointerId)) return;
+      activeCanvasPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeCanvasPointers.size >= 2) {
+        const d = getPinchDistance();
+        if (d !== null && prevPinchDist !== null) {
+          targetCamDist = clamp(targetCamDist + (prevPinchDist - d) * 0.015, 2.6, 9.5);
+        }
+        prevPinchDist = d;
+        return;
+      }
       if (e.pointerId !== cameraPointerId) return;
-      const dx = e.clientX - prevPointerX;
-      const dy = e.clientY - prevPointerY;
+      const md = mapPointerDelta(e.clientX - prevPointerX, e.clientY - prevPointerY);
       prevPointerX = e.clientX;
       prevPointerY = e.clientY;
-      camYaw -= dx * 0.0055;
-      camPitch = clamp(camPitch + dy * 0.0052, -0.04, 1.18);
+      camYaw -= md.dx * 0.0055;
+      camPitch = clamp(camPitch + md.dy * 0.0052, -0.04, 1.18);
     });
     const releaseCameraPointer = (e) => {
-      if (e.pointerId !== cameraPointerId) return;
-      cameraPointerId = null;
+      activeCanvasPointers.delete(e.pointerId);
+      if (activeCanvasPointers.size < 2) prevPinchDist = null;
+      if (e.pointerId === cameraPointerId) cameraPointerId = null;
+      if (activeCanvasPointers.size === 1) {
+        const [remId, remPt] = activeCanvasPointers.entries().next().value;
+        cameraPointerId = remId;
+        prevPointerX = remPt.x;
+        prevPointerY = remPt.y;
+      }
       try { renderer.domElement.releasePointerCapture(e.pointerId); } catch (_) {}
     };
     renderer.domElement.addEventListener('pointerup', releaseCameraPointer);
@@ -5329,15 +5449,15 @@
       tmpLightDir.copy(MOON_DIR).lerp(SUN_DIR, lightBlend).normalize();
       sunLight.color.copy(SUN_COLOR_NIGHT).lerp(SUN_COLOR_TWILIGHT, tMid).lerp(SUN_COLOR_DAWN, tDawn);
       sunLight.intensity = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(0.35, 1.05, tMid),
+        THREE.MathUtils.lerp(0.85, 1.35, tMid),
         2.35,
         tDawn
       ) * weatherCurrent.lightDim * (isMobile ? 1.12 : 1.0);
 
-      // Hemisphere ambient fill
+      // Hemisphere ambient fill (+ gentle firework burst bounce glow at night)
       hemiLight.color.copy(HEMI_SKY_NIGHT).lerp(HEMI_SKY_TWILIGHT, tMid).lerp(HEMI_SKY_DAWN, tDawn);
       hemiLight.groundColor.copy(HEMI_GND_NIGHT).lerp(HEMI_GND_TWILIGHT, tMid).lerp(HEMI_GND_DAWN, tDawn);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.34, 0.68, clamped) * (0.72 + 0.28 * weatherCurrent.lightDim) * (isMobile ? 1.38 : 1.0);
+      hemiLight.intensity = (THREE.MathUtils.lerp(0.78, 0.82, clamped) + fwFlash) * (0.72 + 0.28 * weatherCurrent.lightDim) * (isMobile ? 1.48 : 1.0);
 
       // Scene FogExp2 color & density match atmospheric haze & weather across midnight -> dawn
       scene.fog.color.copy(FOG_NIGHT).lerp(FOG_TWILIGHT, tMid).lerp(FOG_DAWN, tDawn);
@@ -5397,17 +5517,19 @@
     applyDawnEnvironment(0.0);
     updateClockUI(0.0, 'idle');
 
-    // Resize handling (respects mobile DPR & prevents iOS/Android URL-bar resize storms)
+    // Resize handling (respects virtual CSS landscape, portrait wide-angle FOV & mobile DPR)
     function onResize() {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const { w, h } = getViewportSize();
+      const targetFov = computeTargetFov(w, h);
       DPR = Math.min(window.devicePixelRatio || 1, PERF.maxDPR);
+      camera.fov = targetFov;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      reflectCamera.fov = targetFov;
       reflectCamera.aspect = w / h;
       reflectCamera.updateProjectionMatrix();
       renderer.setPixelRatio(DPR);
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
       if (composer) {
         composer.setPixelRatio(DPR);
         composer.setSize(w, h);
@@ -5699,6 +5821,7 @@
       const dt = Math.min((now - lastTime) * 0.001, 0.05);
       lastTime = now;
       elapsed += dt;
+      fwFlash *= Math.exp(-3.2 * dt);
       sharedTimeUniform.value = elapsed;
 
       // --- Update NYE 3-Act Timeline (5s Countdown + 125s Fireworks + 15s Sunrise) ---
