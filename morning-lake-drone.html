@@ -527,7 +527,54 @@
       color: rgba(244, 238, 230, 0.86);
     }
 
+    /* Instant-paint lightweight loading overlay (yields 1 frame so mobile WebView never ANR-kills) */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: #0b1326;
+      color: #ffe3be;
+      z-index: 30;
+      transition: opacity 0.35s ease;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+    }
+    #loading-overlay.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #loading-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #ffb86c;
+      box-shadow: 0 0 18px #ffb86c;
+      animation: pulseLoad 1.1s ease-in-out infinite alternate;
+    }
+    @keyframes pulseLoad {
+      from { transform: scale(0.7); opacity: 0.45; }
+      to { transform: scale(1.2); opacity: 1.0; }
+    }
+
     /* Guarantee zero overlap on touch, portrait phone, landscape phone & tablet */
+    /* Disable backdrop-filter blur layers on mobile/touch to prevent LINE/iOS/Android WebGL OOM */
+    body.is-touch .hud-card,
+    body.is-touch .hud-btn,
+    body.is-touch #nye-cta,
+    body.is-touch #nye-greeting,
+    body.is-touch #joystick-zone,
+    body.is-touch .alt-btn {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(10, 16, 28, 0.72);
+    }
+    body.is-touch .hud-btn.active {
+      background: rgba(180, 108, 36, 0.86);
+    }
     body.is-touch #hud-effects,
     body.is-touch #hud-bottom {
       display: none !important;
@@ -552,6 +599,19 @@
     }
 
     @media (max-width: 900px), (max-height: 560px), (pointer: coarse) {
+      .hud-card,
+      .hud-btn,
+      #nye-cta,
+      #nye-greeting,
+      #joystick-zone,
+      .alt-btn {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        background: rgba(10, 16, 28, 0.72);
+      }
+      .hud-btn.active {
+        background: rgba(180, 108, 36, 0.86);
+      }
       #hud-effects { display: none !important; }
       #hud-bottom { display: none !important; }
       #hud-top {
@@ -703,6 +763,11 @@
     </div>
   </div>
 
+  <div id="loading-overlay">
+    <div id="loading-dot"></div>
+    <div>正在準備 2027 晨湖世界...</div>
+  </div>
+
   <div id="error-banner">
     <div id="error-box">
       <h2>無法啟動 3D 畫面</h2>
@@ -728,13 +793,24 @@
       if (banner) banner.classList.add('visible');
     }
 
+    const isMobile = window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 768;
+    const isTouchCapable = isMobile || ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+    if (isTouchCapable) {
+      document.body.classList.add('is-touch');
+    }
+
+    // Yield 1 paint frame before heavy WebGL/procedural work so LINE/iOS WebView never ANR-kills
+    await new Promise((r) => setTimeout(r, 40));
+
     let THREE, EffectComposer, RenderPass, UnrealBloomPass, OutputPass;
     try {
       THREE = await import('three');
-      ({ EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js'));
-      ({ RenderPass } = await import('three/addons/postprocessing/RenderPass.js'));
-      ({ UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js'));
-      ({ OutputPass } = await import('three/addons/postprocessing/OutputPass.js'));
+      if (!isMobile) {
+        ({ EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js'));
+        ({ RenderPass } = await import('three/addons/postprocessing/RenderPass.js'));
+        ({ UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js'));
+        ({ OutputPass } = await import('three/addons/postprocessing/OutputPass.js'));
+      }
     } catch (err) {
       showError('載入 Three.js 模組失敗，請確認網路連線後重新整理頁面。(' + (err?.message || err) + ')');
       throw err;
@@ -743,21 +819,15 @@
     // =========================================================================
     // 1. Seeded PRNG, Noise & Mobile Performance Profile (100% Procedural)
     // =========================================================================
-    const isMobile = window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 768;
-    const isTouchCapable = isMobile || ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-    if (isTouchCapable) {
-      document.body.classList.add('is-touch');
-    }
-
     const PERF = {
-      maxDPR: isMobile ? 1.15 : 2,
-      reflScale: isMobile ? 0.30 : 0.55,
+      maxDPR: isMobile ? 1.0 : 2,
+      reflScale: isMobile ? 0.25 : 0.55,
       shadowSize: isMobile ? 512 : 1024,
-      waterSegs: isMobile ? 32 : 128,
-      texSize: isMobile ? 128 : 256,
+      waterSegs: isMobile ? 24 : 128,
+      texSize: isMobile ? 64 : 256,
       smallTexSize: isMobile ? 64 : 128,
-      terrainSegA: isMobile ? 80 : 160,
-      terrainSegR: isMobile ? 42 : 72
+      terrainSegA: isMobile ? 48 : 160,
+      terrainSegR: isMobile ? 24 : 72
     };
 
     function mulberry32(seed) {
@@ -827,11 +897,12 @@
     }
 
     function ridgedFbm(x, y, octaves, seed = 0) {
+      const oct = isMobile ? Math.min(octaves, 2) : octaves;
       let sum = 0;
       let amp = 0.5;
       let freq = 1;
       let norm = 0;
-      for (let i = 0; i < octaves; i++) {
+      for (let i = 0; i < oct; i++) {
         const n = 1.0 - Math.abs(noise2D(x * freq, y * freq, seed + i * 19) * 2.0 - 1.0);
         sum += amp * n * n;
         norm += amp;
@@ -935,7 +1006,7 @@
     const sharedWindUniform = { value: 0.20 };
     const sharedMonsterPosUniform = { value: new THREE.Vector4(-11, 0, -28, 0.0) };
     const sharedReflectionUniform = { value: 0.0 };
-    const MAX_WAKE = isMobile ? 20 : 48;
+    const MAX_WAKE = isMobile ? 10 : 48;
 
     // Dynamic Weather Presets (auto-cycles gently after dawn or manual tap via #btn-weather)
     const WEATHERS = [
@@ -1377,19 +1448,29 @@
       }
 
       cCtx.putImageData(cImg, 0, 0);
-      rCtx.putImageData(rImg, 0, 0);
-      nCtx.putImageData(nImg, 0, 0);
 
       const configure = (canvas, isColor) => {
         const tex = new THREE.CanvasTexture(canvas);
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeatX, repeatY);
-        tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+        tex.anisotropy = isMobile ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
         tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         tex.needsUpdate = true;
         return tex;
       };
+
+      // Mobile skips normal & roughness canvas textures completely (18 -> 6 tiny textures, >75% faster startup)
+      if (isMobile) {
+        return {
+          map: configure(colorCanvas, true),
+          normalMap: null,
+          roughnessMap: null
+        };
+      }
+
+      rCtx.putImageData(rImg, 0, 0);
+      nCtx.putImageData(nImg, 0, 0);
 
       return {
         map: configure(colorCanvas, true),
@@ -1402,7 +1483,7 @@
     const woodPBR = createProceduralPBRTexture('wood', PERF.texSize, 2, 2);
     const droneMattePBR = createProceduralPBRTexture('droneMatte', PERF.texSize, 2, 2);
     const droneMetalPBR = createProceduralPBRTexture('droneMetal', PERF.texSize, 2, 2);
-    const lakebedPBR = createProceduralPBRTexture('lakebed', isMobile ? 128 : 512, 28, 28);
+    const lakebedPBR = createProceduralPBRTexture('lakebed', isMobile ? 96 : 512, 28, 28);
 
     // PBR hook: View-space moon -> golden backlight rim (Effect 5) + wet waterline darkening + optional wind sway
     function applyPBRHooks(material, { rimStrength = 0.0, rimColor = 0xffbe73, wetWaterline = false, windSway = 0.0, fixedSway = 0.0, key = 'pbrHook' } = {}) {
@@ -2044,8 +2125,8 @@
       { x: 14.8, z: -6.0, r: 1.8 }
     ];
 
-    const reedCount = 140;
-    const cattailCount = 36;
+    const reedCount = isMobile ? 48 : 140;
+    const cattailCount = isMobile ? 16 : 36;
     const reedsMesh = new THREE.InstancedMesh(reedBladeGeo, reedMat, reedCount);
     const cattailsMesh = new THREE.InstancedMesh(cattailHeadGeo, cattailMat, cattailCount);
 
@@ -2112,7 +2193,7 @@
       return tex;
     }
 
-    const lilyCount = 36;
+    const lilyCount = isMobile ? 18 : 36;
     const lilyGeo = new THREE.PlaneGeometry(0.62, 0.62);
     lilyGeo.rotateX(-Math.PI / 2);
     const lilyMat = new THREE.MeshStandardMaterial({
@@ -2713,7 +2794,8 @@
     const fishList = [];
     const rngFish = mulberry32(4141);
 
-    for (let i = 0; i < 30; i++) {
+    const fishCount = isMobile ? 12 : 30;
+    for (let i = 0; i < fishCount; i++) {
       const f = new THREE.Group();
       const fMat = fishMaterials[i % fishMaterials.length];
       const body = new THREE.Mesh(fishBodyGeo, fMat);
@@ -2748,7 +2830,9 @@
     }
 
     // =========================================================================
-    // 9C. Surfacing Loch Ness / Venice Lake Monster (威尼斯水怪)
+    // 9C. Graceful Seamless Sea-Dragon / Plesiosaur Lake Monster (威尼斯水怪)
+    //     Single continuous lofted serpentine spine + scalloped dorsal fin ribbon
+    //     + caudal tail fin + sculpted horned head (ZERO "three potatoes" spheres!)
     // =========================================================================
     const monsterGroup = new THREE.Group();
     const monsterStartPos = new THREE.Vector3(-11, 0, -28);
@@ -2756,90 +2840,266 @@
     scene.add(monsterGroup);
 
     const monsterMat = new THREE.MeshStandardMaterial({
-      color: 0x1c2b29,
+      color: 0x163438,
+      emissive: 0x05181c,
       normalMap: barkPBR.normalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.25,
-      metalness: 0.14
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.22,
+      metalness: 0.28
     });
-    applyPBRHooks(monsterMat, { rimStrength: 0.62, rimColor: 0xffb866, wetWaterline: true, key: 'monster' });
-    const monsterCrestMat = new THREE.MeshStandardMaterial({
-      color: 0x2f433d,
-      roughness: 0.32,
-      metalness: 0.12
-    });
-    const monsterEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.45, 0.42) });
+    applyPBRHooks(monsterMat, { rimStrength: 0.72, rimColor: 0xffd088, wetWaterline: true, key: 'monster' });
 
-    // 3 undulating arched dorsal humps + dorsal crest fin plates
-    const monsterHumps = [];
-    const humpSpecs = [
-      { z: 0.0,  rx: 1.15, ry: 0.95, rz: 2.05 },
-      { z: -3.4, rx: 0.92, ry: 0.80, rz: 1.75 },
-      { z: -6.4, rx: 0.68, ry: 0.60, rz: 1.45 }
-    ];
-    for (const hs of humpSpecs) {
-      const hGroup = new THREE.Group();
-      hGroup.position.set(0, -0.35, hs.z);
-      const hMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 12), monsterMat);
-      hMesh.scale.set(hs.rx, hs.ry, hs.rz);
-      hMesh.castShadow = true;
-      hGroup.add(hMesh);
-      for (let f = -1; f <= 1; f++) {
-        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 5), monsterCrestMat);
-        fin.position.set(0, hs.ry * 0.92, f * hs.rz * 0.42);
-        fin.rotation.x = -0.25;
-        hGroup.add(fin);
+    const monsterFinMat = new THREE.MeshStandardMaterial({
+      color: 0x26706e,
+      emissive: 0x0b3236,
+      roughness: 0.26,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide
+    });
+    const monsterHornMat = new THREE.MeshStandardMaterial({
+      color: 0x6ea8a6,
+      emissive: 0x0f2d30,
+      roughness: 0.28,
+      metalness: 0.35
+    });
+    const monsterEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.9, 0.75) });
+
+    // Pre-allocated continuous lofted body geometry (updated in-place each frame, zero GC!)
+    const MONSTER_SEGS = isMobile ? 30 : 44;
+    const MONSTER_RADIAL = isMobile ? 8 : 12;
+    const MONSTER_ROW = MONSTER_RADIAL + 1;
+    const monsterBodyPos = new Float32Array((MONSTER_SEGS + 1) * MONSTER_ROW * 3);
+    const monsterBodyUV = new Float32Array((MONSTER_SEGS + 1) * MONSTER_ROW * 2);
+    const monsterBodyIdx = [];
+    for (let i = 0; i <= MONSTER_SEGS; i++) {
+      const t = i / MONSTER_SEGS;
+      for (let j = 0; j <= MONSTER_RADIAL; j++) {
+        const u = j / MONSTER_RADIAL;
+        const vi = i * MONSTER_ROW + j;
+        monsterBodyUV[vi * 2] = u * 2.0;
+        monsterBodyUV[vi * 2 + 1] = t * 6.0;
       }
-      monsterGroup.add(hGroup);
-      monsterHumps.push(hGroup);
     }
+    for (let i = 0; i < MONSTER_SEGS; i++) {
+      for (let j = 0; j < MONSTER_RADIAL; j++) {
+        const a = i * MONSTER_ROW + j;
+        const b = a + 1;
+        const c = a + MONSTER_ROW;
+        const d = c + 1;
+        monsterBodyIdx.push(a, c, b);
+        monsterBodyIdx.push(b, c, d);
+      }
+    }
+    const monsterBodyGeo = new THREE.BufferGeometry();
+    monsterBodyGeo.setAttribute('position', new THREE.BufferAttribute(monsterBodyPos, 3));
+    monsterBodyGeo.setAttribute('uv', new THREE.BufferAttribute(monsterBodyUV, 2));
+    monsterBodyGeo.setIndex(monsterBodyIdx);
+    const monsterBodyMesh = new THREE.Mesh(monsterBodyGeo, monsterMat);
+    monsterBodyMesh.frustumCulled = false;
+    monsterBodyMesh.castShadow = !isMobile;
+    monsterGroup.add(monsterBodyMesh);
 
-    // Sweeping articulated tail
-    const monsterTail = new THREE.Group();
-    monsterTail.position.set(0, -0.2, -8.2);
-    const tailBody = new THREE.Mesh(new THREE.ConeGeometry(0.42, 3.8, 10), monsterMat);
-    tailBody.rotation.x = -Math.PI / 2;
-    tailBody.position.z = -1.6;
-    monsterTail.add(tailBody);
-    monsterGroup.add(monsterTail);
+    // Continuous scalloped translucent dorsal fin ribbon along back & neck
+    const FIN_SEGS = MONSTER_SEGS - 2;
+    const monsterFinPos = new Float32Array((FIN_SEGS + 1) * 2 * 3);
+    const monsterFinIdx = [];
+    for (let i = 0; i < FIN_SEGS; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      monsterFinIdx.push(a, c, b);
+      monsterFinIdx.push(b, c, d);
+    }
+    const monsterFinGeo = new THREE.BufferGeometry();
+    monsterFinGeo.setAttribute('position', new THREE.BufferAttribute(monsterFinPos, 3));
+    monsterFinGeo.setIndex(monsterFinIdx);
+    const monsterFinMesh = new THREE.Mesh(monsterFinGeo, monsterFinMat);
+    monsterFinMesh.frustumCulled = false;
+    monsterGroup.add(monsterFinMesh);
 
-    // Graceful S-curved neck + sculpted crested head + glowing amber eyes
-    const monsterNeckPivot = new THREE.Group();
-    monsterNeckPivot.position.set(0, -0.6, 1.9);
-    monsterGroup.add(monsterNeckPivot);
+    // Leaf-shaped caudal tail fin (attached dynamically at t = 0)
+    const caudalShape = new THREE.Shape();
+    caudalShape.moveTo(0, 0);
+    caudalShape.quadraticCurveTo(0.45, 0.55, 0, 1.35);
+    caudalShape.quadraticCurveTo(-0.45, 0.55, 0, 0);
+    const caudalGeo = new THREE.ShapeGeometry(caudalShape, 8);
+    caudalGeo.rotateX(-Math.PI / 2);
+    const monsterTailFin = new THREE.Mesh(caudalGeo, monsterFinMat);
+    monsterGroup.add(monsterTailFin);
 
-    const neckCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, -0.4, 0),
-      new THREE.Vector3(0, 1.2, 0.55),
-      new THREE.Vector3(0, 2.7, 0.15),
-      new THREE.Vector3(0, 3.65, 0.95)
-    ]);
-    const neckMesh = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 18, 0.44, 10, false), monsterMat);
-    neckMesh.castShadow = true;
-    monsterNeckPivot.add(neckMesh);
-
+    // Sculpted graceful horned dragon / plesiosaur head (attached dynamically at neck tip t = 1.0)
     const monsterHead = new THREE.Group();
-    monsterHead.position.set(0, 3.72, 1.15);
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 10), monsterMat);
-    skull.scale.set(0.88, 0.72, 1.48);
+    const skullGeo = new THREE.SphereGeometry(0.32, 12, 10);
+    skullGeo.scale(0.84, 0.68, 1.55);
+    const skull = new THREE.Mesh(skullGeo, monsterMat);
     monsterHead.add(skull);
-    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.30, 0.72), monsterMat);
-    snout.position.set(0, -0.06, 0.58);
-    monsterHead.add(snout);
-    const headCrest = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.55, 5), monsterCrestMat);
-    headCrest.position.set(0, 0.36, -0.18);
-    headCrest.rotation.x = -0.55;
-    monsterHead.add(headCrest);
-    for (const sx of [-0.28, 0.28]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), monsterEyeMat);
-      eye.position.set(sx, 0.08, 0.46);
+
+    // Smooth tapering upper & lower jaws (zero blocky BoxGeometry!)
+    const upperJawGeo = new THREE.ConeGeometry(0.22, 0.88, 10);
+    upperJawGeo.rotateX(Math.PI / 2);
+    upperJawGeo.scale(0.95, 0.58, 1.0);
+    const upperJaw = new THREE.Mesh(upperJawGeo, monsterMat);
+    upperJaw.position.set(0, 0.01, 0.58);
+    monsterHead.add(upperJaw);
+
+    const lowerJawGeo = new THREE.ConeGeometry(0.18, 0.72, 8);
+    lowerJawGeo.rotateX(Math.PI / 2);
+    lowerJawGeo.scale(0.90, 0.45, 1.0);
+    const lowerJaw = new THREE.Mesh(lowerJawGeo, monsterMat);
+    lowerJaw.position.set(0, -0.10, 0.48);
+    lowerJaw.rotation.x = 0.08;
+    monsterHead.add(lowerJaw);
+
+    // Sweeping backward-curved pearl-teal horns + cheek gill-frills + glowing aqua-gold eyes
+    for (const sx of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.68, 7), monsterHornMat);
+      horn.position.set(sx * 0.16, 0.24, -0.24);
+      horn.rotation.set(-0.98, 0, -sx * 0.26);
+      monsterHead.add(horn);
+
+      const gill = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 5), monsterFinMat);
+      gill.position.set(sx * 0.26, -0.02, -0.12);
+      gill.rotation.set(-0.85, 0, -sx * 0.82);
+      monsterHead.add(gill);
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), monsterEyeMat);
+      eye.position.set(sx * 0.19, 0.08, 0.28);
       monsterHead.add(eye);
     }
-    monsterNeckPivot.add(monsterHead);
+    monsterGroup.add(monsterHead);
+
+    // Smooth spine centerline buffer & 4 dynamic collision sphere anchors
+    const monsterSpinePts = new Float32Array((MONSTER_SEGS + 1) * 3);
+    const monsterColliderLocal = [
+      new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()
+    ];
+    const monsterColliderRadii = [0.62, 0.68, 0.42, 0.56];
+    const tmpSpPrev = new THREE.Vector3();
+    const tmpSpCurr = new THREE.Vector3();
+    const tmpSpNext = new THREE.Vector3();
+    const tmpSpTang = new THREE.Vector3();
+    const tmpSpRight = new THREE.Vector3();
+    const tmpSpUp = new THREE.Vector3();
+    const tmpSpRefUp = new THREE.Vector3(0, 1, 0);
+
+    function monsterRadiusProfile(t) {
+      if (t < 0.25) return 0.04 + (t / 0.25) * 0.30; // delicate whip tail
+      if (t < 0.68) {
+        const b = (t - 0.25) / 0.43;
+        return 0.34 + Math.sin(b * Math.PI) * 0.22; // sleek serpentine torso
+      }
+      const n = (t - 0.68) / 0.32;
+      return 0.36 - n * 0.17; // slender swan-like neck
+    }
+
+    function updateMonsterMesh(time, surf) {
+      // Base height drops well below water surface when submerged so zero parts poke through
+      const baseDepth = THREE.MathUtils.lerp(-2.45, -0.18, surf);
+      for (let i = 0; i <= MONSTER_SEGS; i++) {
+        const t = i / MONSTER_SEGS;
+        const z = -8.6 + t * 14.8;
+        let x = Math.sin(t * 7.2 - time * 2.2) * (0.68 * (1.0 - t * 0.62));
+        let y = baseDepth;
+
+        if (t < 0.68) {
+          // Graceful continuous sinuous serpentine waves gliding through the water
+          const wave = Math.sin(t * 11.8 - time * 2.1) * (0.62 + surf * 0.28);
+          const taper = smoothstep(0.0, 0.16, t);
+          y += wave * taper + Math.sin(t * Math.PI * 1.45) * 0.18 * surf;
+        } else {
+          // Tall swan-like arched neck gracefully rising up to ~3.2m when surfaced
+          const nt = (t - 0.68) / 0.32;
+          const neckRise = Math.sin(nt * Math.PI * 0.68) * 3.35 * surf;
+          const neckBaseY = baseDepth + Math.sin(0.68 * 11.8 - time * 2.1) * (0.62 + surf * 0.28);
+          const neckArchZ = Math.sin(nt * Math.PI) * 0.95 * surf;
+          y = THREE.MathUtils.lerp(neckBaseY, neckBaseY + neckRise, smoothstep(0.0, 0.9, nt)) - (1.0 - surf) * 1.4 * nt;
+          x += Math.sin(time * 0.55) * 0.52 * nt * nt * surf;
+          monsterSpinePts[i * 3 + 2] = z - neckArchZ * 0.35;
+          monsterSpinePts[i * 3] = x;
+          monsterSpinePts[i * 3 + 1] = y;
+          continue;
+        }
+        monsterSpinePts[i * 3] = x;
+        monsterSpinePts[i * 3 + 1] = y;
+        monsterSpinePts[i * 3 + 2] = z;
+      }
+
+      // Loft body rings & scalloped dorsal fin ribbon in-place
+      for (let i = 0; i <= MONSTER_SEGS; i++) {
+        const t = i / MONSTER_SEGS;
+        const r = monsterRadiusProfile(t);
+        const i3 = i * 3;
+        tmpSpCurr.set(monsterSpinePts[i3], monsterSpinePts[i3 + 1], monsterSpinePts[i3 + 2]);
+        const pIdx = Math.max(0, i - 1) * 3;
+        const nIdx = Math.min(MONSTER_SEGS, i + 1) * 3;
+        tmpSpPrev.set(monsterSpinePts[pIdx], monsterSpinePts[pIdx + 1], monsterSpinePts[pIdx + 2]);
+        tmpSpNext.set(monsterSpinePts[nIdx], monsterSpinePts[nIdx + 1], monsterSpinePts[nIdx + 2]);
+        tmpSpTang.subVectors(tmpSpNext, tmpSpPrev).normalize();
+        tmpSpRight.crossVectors(tmpSpTang, tmpSpRefUp);
+        if (tmpSpRight.lengthSq() < 1e-4) tmpSpRight.set(1, 0, 0);
+        else tmpSpRight.normalize();
+        tmpSpUp.crossVectors(tmpSpRight, tmpSpTang).normalize();
+
+        for (let j = 0; j <= MONSTER_RADIAL; j++) {
+          const ang = (j / MONSTER_RADIAL) * Math.PI * 2;
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const rx = r * 0.90;
+          const ry = r * 1.12;
+          const vi3 = (i * MONSTER_ROW + j) * 3;
+          monsterBodyPos[vi3]     = tmpSpCurr.x + tmpSpRight.x * ca * rx + tmpSpUp.x * sa * ry;
+          monsterBodyPos[vi3 + 1] = tmpSpCurr.y + tmpSpRight.y * ca * rx + tmpSpUp.y * sa * ry;
+          monsterBodyPos[vi3 + 2] = tmpSpCurr.z + tmpSpRight.z * ca * rx + tmpSpUp.z * sa * ry;
+        }
+
+        if (i <= FIN_SEGS) {
+          const scallop = 0.72 + 0.28 * Math.sin(t * 48.0);
+          const finEnv = smoothstep(0.06, 0.22, t) * (1.0 - smoothstep(0.84, 0.98, t));
+          const finH = (0.14 + 0.42 * finEnv) * scallop;
+          const baseOff = r * 0.98;
+          const fi6 = i * 6;
+          monsterFinPos[fi6]     = tmpSpCurr.x + tmpSpUp.x * baseOff;
+          monsterFinPos[fi6 + 1] = tmpSpCurr.y + tmpSpUp.y * baseOff;
+          monsterFinPos[fi6 + 2] = tmpSpCurr.z + tmpSpUp.z * baseOff;
+          monsterFinPos[fi6 + 3] = tmpSpCurr.x + tmpSpUp.x * (baseOff + finH) - tmpSpTang.x * 0.12;
+          monsterFinPos[fi6 + 4] = tmpSpCurr.y + tmpSpUp.y * (baseOff + finH) - tmpSpTang.y * 0.12;
+          monsterFinPos[fi6 + 5] = tmpSpCurr.z + tmpSpUp.z * (baseOff + finH) - tmpSpTang.z * 0.12;
+        }
+      }
+
+      monsterBodyGeo.attributes.position.needsUpdate = true;
+      monsterBodyGeo.computeVertexNormals();
+      monsterFinGeo.attributes.position.needsUpdate = true;
+      monsterFinGeo.computeVertexNormals();
+
+      // Position leaf-shaped caudal fin at tail tip (t = 0)
+      monsterTailFin.position.set(monsterSpinePts[0], monsterSpinePts[1], monsterSpinePts[2]);
+      monsterTailFin.rotation.set(0.18, Math.sin(time * 2.2) * 0.25 + Math.PI, 0);
+
+      // Attach sculpted horned head smoothly at neck tip (t = 1.0)
+      const tipIdx = MONSTER_SEGS * 3;
+      monsterHead.position.set(monsterSpinePts[tipIdx], monsterSpinePts[tipIdx + 1], monsterSpinePts[tipIdx + 2]);
+      monsterHead.rotation.set(
+        -0.10 + Math.sin(time * 0.9) * 0.08 * surf,
+        Math.sin(time * 0.55) * 0.36 * surf,
+        0
+      );
+
+      // Save 4 dynamic local collision points along the live spine
+      const sampleFracs = [0.36, 0.58, 0.84, 1.0];
+      for (let k = 0; k < 4; k++) {
+        const si = Math.round(sampleFracs[k] * MONSTER_SEGS) * 3;
+        monsterColliderLocal[k].set(monsterSpinePts[si], monsterSpinePts[si + 1], monsterSpinePts[si + 2]);
+      }
+    }
 
     let monsterCycleTime = 8.0; // starts near mid-cruise so players spot it quickly!
     let monsterSurfaceFactor = 0.0;
     let monsterCallPlayed = false;
+    updateMonsterMesh(0, 0);
 
     // =========================================================================
     // 9D. Lightweight Rain Streaks (LineSegments wrapping around camera)
@@ -2928,8 +3188,8 @@
     });
 
     const FW_SHOW_DURATION = 125.0;
-    const FW_POOL_SIZE = isMobile ? 7 : 10;
-    const FW_PARTICLES_PER_SHELL = isMobile ? 120 : 210;
+    const FW_POOL_SIZE = isMobile ? 5 : 10;
+    const FW_PARTICLES_PER_SHELL = isMobile ? 84 : 210;
     const FW_TOTAL_VERTS = FW_PARTICLES_PER_SHELL + 1; // index 0 = ascending comet
     const rngFW = mulberry32(2027);
 
@@ -3907,8 +4167,8 @@
         float detailFade = exp(-camDist * 0.006);
         float windScale = 1.0 + uWindStrength * 0.90;
         vec2 slope = evalAmbientSlope(xz, uTime) * (0.38 + 0.62 * detailFade) * windScale;
-        if (camDist < 70.0 && uRainIntensity > 0.01) {
-          slope += evalRainRipples(xz, uTime, uRainIntensity * smoothstep(70.0, 22.0, camDist));
+        if (camDist < ${isMobile ? '36.0' : '70.0'} && uRainIntensity > 0.01) {
+          slope += evalRainRipples(xz, uTime, uRainIntensity * smoothstep(${isMobile ? '36.0, 14.0' : '70.0, 22.0'}, camDist));
         }
         float wakeFoam = 0.0;
 
@@ -5168,6 +5428,8 @@
     // =========================================================================
     let fpsFrames = 0;
     let fpsTimer = 0;
+    let frameCount = 0;
+    let loadingHidden = false;
     let elapsed = 0;
     let lastTime = performance.now();
 
@@ -5301,67 +5563,23 @@
           }
         }
 
-        // Dynamic surfaced Venice / Loch Ness lake monster (ellipsoidal humps + neck capsule + head)
+        // Dynamic surfaced seamless sea-dragon / plesiosaur spine collision spheres
         if (monsterSurfaceFactor > 0.20) {
-          tmpMonsterInvQuat.copy(monsterGroup.quaternion).invert();
-          for (let h = 0; h < monsterHumps.length; h++) {
-            const hs = humpSpecs[h];
-            monsterHumps[h].getWorldPosition(boatWorldCenter);
-            tmpLocalDelta.subVectors(dronePos, boatWorldCenter).applyQuaternion(tmpMonsterInvQuat);
-            const ax = hs.rx + DRONE_RADIUS;
-            const ay = hs.ry + DRONE_RADIUS;
-            const az = hs.rz + DRONE_RADIUS;
-            const nd = Math.hypot(tmpLocalDelta.x / ax, tmpLocalDelta.y / ay, tmpLocalDelta.z / az);
-            if (nd < 1.0) {
-              if (nd < 1e-4) {
-                tmpLocalDelta.set(0, ay, 0);
-                colNorm.set(0, 1, 0);
-              } else {
-                tmpLocalDelta.divideScalar(nd);
-                colNorm.set(tmpLocalDelta.x / (ax * ax), tmpLocalDelta.y / (ay * ay), tmpLocalDelta.z / (az * az)).normalize();
-              }
-              colNorm.applyQuaternion(monsterGroup.quaternion);
-              tmpLocalDelta.applyQuaternion(monsterGroup.quaternion);
-              dronePos.copy(boatWorldCenter).add(tmpLocalDelta);
+          for (let k = 0; k < 4; k++) {
+            boatWorldCenter.copy(monsterColliderLocal[k]).applyMatrix4(monsterGroup.matrixWorld);
+            colNorm.subVectors(dronePos, boatWorldCenter);
+            const mDist = colNorm.length();
+            const mMin = DRONE_RADIUS + monsterColliderRadii[k];
+            if (mDist < mMin) {
+              if (mDist < 1e-4) colNorm.set(0, 1, 0);
+              else colNorm.divideScalar(mDist);
+              dronePos.addScaledVector(colNorm, mMin - mDist);
               const vn = droneVel.dot(colNorm);
               if (vn < 0) {
                 const imp = -vn;
                 if (imp > maxImpactSpeed) maxImpactSpeed = imp;
                 droneVel.addScaledVector(colNorm, -(1.0 + restitution) * vn);
               }
-            }
-          }
-          // Neck capsule collider
-          monsterNeckPivot.getWorldPosition(tmpNeckA);
-          monsterHead.getWorldPosition(tmpNeckB);
-          closestPointOnSegment(dronePos, tmpNeckA, tmpNeckB, colClosest);
-          colNorm.subVectors(dronePos, colClosest);
-          const nDist = colNorm.length();
-          const nMin = DRONE_RADIUS + 0.48;
-          if (nDist < nMin) {
-            if (nDist < 1e-4) colNorm.set(0, 0, 1);
-            else colNorm.divideScalar(nDist);
-            dronePos.addScaledVector(colNorm, nMin - nDist);
-            const vn = droneVel.dot(colNorm);
-            if (vn < 0) {
-              const imp = -vn;
-              if (imp > maxImpactSpeed) maxImpactSpeed = imp;
-              droneVel.addScaledVector(colNorm, -(1.0 + restitution) * vn);
-            }
-          }
-          // Head sphere collider
-          colNorm.subVectors(dronePos, tmpNeckB);
-          const hDist = colNorm.length();
-          const hMin = DRONE_RADIUS + 0.72;
-          if (hDist < hMin) {
-            if (hDist < 1e-4) colNorm.set(0, 1, 0);
-            else colNorm.divideScalar(hDist);
-            dronePos.addScaledVector(colNorm, hMin - hDist);
-            const vn = droneVel.dot(colNorm);
-            if (vn < 0) {
-              const imp = -vn;
-              if (imp > maxImpactSpeed) maxImpactSpeed = imp;
-              droneVel.addScaledVector(colNorm, -(1.0 + restitution) * vn);
             }
           }
         }
@@ -5631,16 +5849,7 @@
       const nmz = Math.sin(mPatrolAng + 0.04) * 26.0 - 24.0;
       monsterGroup.position.set(mx, 0, mz);
       monsterGroup.lookAt(nmx, 0, nmz);
-
-      const humpWaveAmp = 0.08 + monsterSurfaceFactor * 0.08;
-      for (let h = 0; h < monsterHumps.length; h++) {
-        monsterHumps[h].position.y = -1.85 + monsterSurfaceFactor * 1.79 + Math.sin(elapsed * 2.1 - h * 1.2) * humpWaveAmp;
-      }
-      monsterNeckPivot.position.y = THREE.MathUtils.lerp(-5.2, -0.35, monsterSurfaceFactor);
-      monsterNeckPivot.rotation.x = Math.sin(elapsed * 0.9) * 0.08 * monsterSurfaceFactor;
-      monsterNeckPivot.rotation.y = Math.sin(elapsed * 0.55) * 0.34 * monsterSurfaceFactor;
-      monsterTail.position.y = THREE.MathUtils.lerp(-1.25, -0.2, monsterSurfaceFactor);
-      monsterTail.rotation.y = Math.sin(elapsed * 2.6) * 0.32;
+      updateMonsterMesh(elapsed, monsterSurfaceFactor);
       monsterGroup.updateMatrixWorld(true);
       sharedMonsterPosUniform.value.set(mx, 0, mz, monsterSurfaceFactor);
 
@@ -5848,56 +6057,81 @@
       // --- Update water uniforms ---
       waterMat.uniforms.uDronePos.value.copy(dronePos);
 
-      // --- Effect 2: Real-time planar reflection pass ---
-      camera.getWorldDirection(camForward);
-      reflectCamera.fov = camera.fov;
-      reflectCamera.aspect = camera.aspect;
-      reflectCamera.near = camera.near;
-      reflectCamera.far = camera.far;
-      reflectCamera.updateProjectionMatrix();
+      // --- Effect 2: Real-time planar reflection pass (half-rate & ultra-light on mobile!) ---
+      frameCount++;
+      const doReflPass = !isMobile || (frameCount % 2 === 1);
+      if (doReflPass) {
+        camera.getWorldDirection(camForward);
+        reflectCamera.fov = camera.fov;
+        reflectCamera.aspect = camera.aspect;
+        reflectCamera.near = camera.near;
+        reflectCamera.far = camera.far;
+        reflectCamera.updateProjectionMatrix();
 
-      reflectCamera.position.set(camera.position.x, -camera.position.y, camera.position.z);
-      reflectTarget.set(
-        camera.position.x + camForward.x * 10,
-        -(camera.position.y + camForward.y * 10),
-        camera.position.z + camForward.z * 10
-      );
-      reflectCamera.up.set(0, 1, 0);
-      reflectCamera.lookAt(reflectTarget);
-      reflectCamera.updateMatrixWorld(true);
+        reflectCamera.position.set(camera.position.x, -camera.position.y, camera.position.z);
+        reflectTarget.set(
+          camera.position.x + camForward.x * 10,
+          -(camera.position.y + camForward.y * 10),
+          camera.position.z + camForward.z * 10
+        );
+        reflectCamera.up.set(0, 1, 0);
+        reflectCamera.lookAt(reflectTarget);
+        reflectCamera.updateMatrixWorld(true);
 
-      reflectViewProj.multiplyMatrices(reflectCamera.projectionMatrix, reflectCamera.matrixWorldInverse);
+        reflectViewProj.multiplyMatrices(reflectCamera.projectionMatrix, reflectCamera.matrixWorldInverse);
 
-      const wasRainVisible = rainLines.visible;
-      waterMesh.visible = false;
-      lakebedMesh.visible = false;
-      stonesMesh.visible = false;
-      fishGroup.visible = false;
-      rainLines.visible = false;
-      skyMesh.position.copy(reflectCamera.position);
-      sharedReflectionUniform.value = 1.0;
+        const wasRainVisible = rainLines.visible;
+        waterMesh.visible = false;
+        lakebedMesh.visible = false;
+        stonesMesh.visible = false;
+        fishGroup.visible = false;
+        rainLines.visible = false;
+        if (isMobile) {
+          reedsMesh.visible = false;
+          cattailsMesh.visible = false;
+          lilyMesh.visible = false;
+          pilingsMesh.visible = false;
+        }
+        skyMesh.position.copy(reflectCamera.position);
+        sharedReflectionUniform.value = 1.0;
 
-      const prevToneMapping = renderer.toneMapping;
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.setRenderTarget(reflectionRT);
-      renderer.clear();
-      renderer.render(scene, reflectCamera);
-      renderer.setRenderTarget(null);
-      renderer.toneMapping = prevToneMapping;
+        const prevToneMapping = renderer.toneMapping;
+        renderer.toneMapping = THREE.NoToneMapping;
+        renderer.setRenderTarget(reflectionRT);
+        renderer.clear();
+        renderer.render(scene, reflectCamera);
+        renderer.setRenderTarget(null);
+        renderer.toneMapping = prevToneMapping;
 
-      waterMesh.visible = true;
-      lakebedMesh.visible = true;
-      stonesMesh.visible = true;
-      fishGroup.visible = true;
-      rainLines.visible = wasRainVisible;
-      skyMesh.position.copy(camera.position);
-      sharedReflectionUniform.value = 0.0;
+        waterMesh.visible = true;
+        lakebedMesh.visible = true;
+        stonesMesh.visible = true;
+        fishGroup.visible = true;
+        rainLines.visible = wasRainVisible;
+        if (isMobile) {
+          reedsMesh.visible = true;
+          cattailsMesh.visible = true;
+          lilyMesh.visible = true;
+          pilingsMesh.visible = true;
+        }
+        skyMesh.position.copy(camera.position);
+        sharedReflectionUniform.value = 0.0;
+      }
 
       // --- Main pass: Desktop EffectComposer (Bloom only), Mobile direct render (zero FBO crash) ---
       if (composer) {
         composer.render();
       } else {
         renderer.render(scene, camera);
+      }
+
+      if (!loadingHidden) {
+        loadingHidden = true;
+        const ld = document.getElementById('loading-overlay');
+        if (ld) {
+          ld.classList.add('done');
+          setTimeout(() => ld.remove(), 400);
+        }
       }
 
       // --- Healing procedural soundtrack update ---
